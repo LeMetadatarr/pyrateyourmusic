@@ -13,11 +13,14 @@ so an interrupted run continues where it stopped. All network access is polite
 from __future__ import annotations
 
 import json
+import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterable, List, Set
+from typing import Iterable, Iterator, List, Optional, Set
 
 from pyrateyourmusic.artist import get_artist
+from pyrateyourmusic import transport
 from pyrateyourmusic.charts import get_chart
 from pyrateyourmusic.transport import set_delay
 
@@ -29,10 +32,48 @@ def _load_done(path: Path) -> Set[str]:
         return {line.strip() for line in f if line.strip()}
 
 
+@contextmanager
+def _delay(seconds: Optional[float]) -> Iterator[None]:
+    """Use ``seconds`` between requests for this block; ``None`` changes nothing."""
+    if seconds is None:
+        yield
+        return
+    previous = transport._min_delay
+    set_delay(seconds)
+    try:
+        yield
+    finally:
+        set_delay(previous)
+
+
+def _forget_empty(jsonl: Path, done_path: Path, key: str) -> None:
+    """Drop rows that an earlier version wrote from an unread page, and their
+    ids, so that the pages are fetched again."""
+    if not jsonl.exists():
+        return
+    with open(jsonl, encoding="utf-8") as fh:
+        lines = [line for line in fh if line.strip()]
+    kept, empty = [], set()
+    for line in lines:
+        row = json.loads(line)
+        if row.get(key):
+            kept.append(line)
+        else:
+            empty.add(row["rym_id"])
+    if not empty:
+        return
+    done = sorted(_load_done(done_path) - empty)
+    for path, text in ((done_path, "".join(f"{i}\n" for i in done)),
+                       (jsonl, "".join(kept))):
+        temporary = Path(f"{path}.part")
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, path)
+
+
 def export_chart(
     chart_path: str = "/charts/top/album/all-time/",
     out_dir: str = "rym_dataset",
-    delay: float = 2.0,
+    delay: Optional[float] = None,
 ) -> Path:
     """Fetch a chart page and append its releases to ``releases.jsonl``.
 
@@ -41,14 +82,15 @@ def export_chart(
     Returns:
         Path to the written ``releases.jsonl`` file.
     """
-    set_delay(delay)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     jsonl = out / "releases.jsonl"
     done_path = out / "releases.done"
+    _forget_empty(jsonl, done_path, "title")
     done = _load_done(done_path)
 
-    stubs = get_chart(chart_path)
+    with _delay(delay):
+        stubs = get_chart(chart_path)
     with open(jsonl, "a", encoding="utf-8") as fh, open(done_path, "a", encoding="utf-8") as df:
         for n, stub in enumerate(stubs, 1):
             if stub.rym_id in done:
@@ -67,7 +109,7 @@ def export_chart(
 def export_artists(
     slugs: Iterable[str],
     out_dir: str = "rym_dataset",
-    delay: float = 2.0,
+    delay: Optional[float] = None,
     with_discography_releases: bool = True,
 ) -> Path:
     """Fetch each artist slug, append to ``artists.jsonl`` and, optionally,
@@ -78,15 +120,16 @@ def export_artists(
     Returns:
         Path to the written ``artists.jsonl`` file.
     """
-    set_delay(delay)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     a_jsonl = out / "artists.jsonl"
     a_done_path = out / "artists.done"
+    _forget_empty(a_jsonl, a_done_path, "name")
     a_done = _load_done(a_done_path)
 
     r_jsonl = out / "releases.jsonl"
     r_done_path = out / "releases.done"
+    _forget_empty(r_jsonl, r_done_path, "title")
     r_done = _load_done(r_done_path)
 
     slugs = [str(s).strip("/").split("/")[-1] for s in slugs]
@@ -99,7 +142,8 @@ def export_artists(
             if slug in a_done:
                 continue
             try:
-                artist = get_artist(slug)
+                with _delay(delay):
+                    artist = get_artist(slug)
             except Exception as exc:  # noqa: BLE001 - skip & continue
                 sys.stderr.write(f"\n  skip {slug}: {exc}\n")
                 continue

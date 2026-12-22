@@ -54,6 +54,7 @@ def get_release(rym_id: str, release_type: str = "album") -> Release:
 
     Raises:
         RuntimeError: when both live and Wayback fetches fail.
+        PageError: the live reply is not a release page.
     """
     rym_id = rym_id.strip("/")
     path = f"/release/{release_type}/{rym_id}/"
@@ -62,10 +63,11 @@ def get_release(rym_id: str, release_type: str = "album") -> Release:
     # 1. Live fetch
     try:
         html = get_html(path)
-        return _build_release(html, rym_id)
     except RuntimeError as live_err:
         logger.warning("Live fetch blocked (503) for %s — trying Wayback", url)
         _live_err = live_err
+    else:
+        return _build_release(html, rym_id)
 
     # 2. Wayback Machine fallback
     try:
