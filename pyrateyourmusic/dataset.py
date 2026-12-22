@@ -25,11 +25,70 @@ from pyrateyourmusic.charts import get_chart
 from pyrateyourmusic.transport import set_delay
 
 
+def _replace(path: Path, text: str) -> None:
+    temporary = Path(f"{path}.part")
+    temporary.write_bytes(text.encode("utf-8"))
+    os.replace(temporary, path)
+
+
 def _load_done(path: Path) -> Set[str]:
+    """The ids of a ``.done`` file. A last line cut by a stop is removed."""
     if not path.exists():
         return set()
-    with open(path, encoding="utf-8") as f:
-        return {line.strip() for line in f if line.strip()}
+    text = path.read_text(encoding="utf-8")
+    if text and not text.endswith("\n"):
+        text = text[:text.rfind("\n") + 1]
+        _replace(path, text)
+    return {line.strip() for line in text.splitlines() if line.strip()}
+
+
+def _read_rows(path: Path) -> List[dict]:
+    """The rows of an export. A last line cut by a stop is removed from the file,
+    so that its record is fetched again.
+
+    Raises:
+        ValueError: another line is not valid JSON.
+    """
+    if not path.exists():
+        return []
+    lines = path.read_bytes().split(b"\n")
+    last = lines.pop()  # b"" when the file ends with a line break
+    rows = []
+    for number, line in enumerate(lines, 1):
+        if line.strip():
+            try:
+                rows.append(json.loads(line))
+            except ValueError as error:
+                raise ValueError(f"{path}: line {number} is not valid JSON") from error
+    if last:
+        try:
+            rows.append(json.loads(last))
+            lines.append(last)
+        except ValueError:
+            pass
+        _replace(path, b"".join(line + b"\n" for line in lines).decode("utf-8"))
+    return rows
+
+
+def _drop(jsonl: Path, done_path: Path, rows: List[dict], ids: Set[str]) -> List[dict]:
+    """Remove the rows and done marks of ``ids``; return the rows that stay."""
+    if not ids:
+        return rows
+    kept = [row for row in rows if row["rym_id"] not in ids]
+    done = sorted(_load_done(done_path) - ids)
+    _replace(done_path, "".join(f"{i}\n" for i in done))
+    _replace(jsonl, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in kept))
+    return kept
+
+
+def _resume(done_path: Path, rows: List[dict]) -> Set[str]:
+    """The ids that are done. A row that a stop left unmarked is marked."""
+    done = _load_done(done_path)
+    missing = [r["rym_id"] for r in rows if r["rym_id"] not in done]
+    if missing:
+        with open(done_path, "a", encoding="utf-8") as fh:
+            fh.write("".join(f"{i}\n" for i in missing))
+    return done | set(missing)
 
 
 @contextmanager
@@ -46,30 +105,6 @@ def _delay(seconds: Optional[float]) -> Iterator[None]:
         set_delay(previous)
 
 
-def _forget_empty(jsonl: Path, done_path: Path, key: str) -> None:
-    """Drop rows that an earlier version wrote from an unread page, and their
-    ids, so that the pages are fetched again."""
-    if not jsonl.exists():
-        return
-    with open(jsonl, encoding="utf-8") as fh:
-        lines = [line for line in fh if line.strip()]
-    kept, empty = [], set()
-    for line in lines:
-        row = json.loads(line)
-        if row.get(key):
-            kept.append(line)
-        else:
-            empty.add(row["rym_id"])
-    if not empty:
-        return
-    done = sorted(_load_done(done_path) - empty)
-    for path, text in ((done_path, "".join(f"{i}\n" for i in done)),
-                       (jsonl, "".join(kept))):
-        temporary = Path(f"{path}.part")
-        temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, path)
-
-
 def export_chart(
     chart_path: str = "/charts/top/album/all-time/",
     out_dir: str = "rym_dataset",
@@ -77,7 +112,8 @@ def export_chart(
 ) -> Path:
     """Fetch a chart page and append its releases to ``releases.jsonl``.
 
-    Resumable via a ``releases.done`` sidecar keyed on ``rym_id``.
+    Resumable via a ``releases.done`` sidecar keyed on ``rym_id``. A row
+    without a title is replaced when the chart lists that release.
 
     Returns:
         Path to the written ``releases.jsonl`` file.
@@ -86,11 +122,14 @@ def export_chart(
     out.mkdir(parents=True, exist_ok=True)
     jsonl = out / "releases.jsonl"
     done_path = out / "releases.done"
-    _forget_empty(jsonl, done_path, "title")
-    done = _load_done(done_path)
+    rows = _read_rows(jsonl)
 
     with _delay(delay):
         stubs = get_chart(chart_path)
+    listed = {stub.rym_id for stub in stubs}
+    untitled = {r["rym_id"] for r in rows if not r.get("title")}
+    rows = _drop(jsonl, done_path, rows, untitled & listed)
+    done = _resume(done_path, rows)
     with open(jsonl, "a", encoding="utf-8") as fh, open(done_path, "a", encoding="utf-8") as df:
         for n, stub in enumerate(stubs, 1):
             if stub.rym_id in done:
@@ -115,7 +154,10 @@ def export_artists(
     """Fetch each artist slug, append to ``artists.jsonl`` and, optionally,
     append every discography entry to ``releases.jsonl``.
 
-    Resumable via an ``artists.done`` sidecar keyed on the artist slug.
+    Resumable via an ``artists.done`` sidecar keyed on the artist slug. The
+    releases of an artist are written before its row, so a stop loses none.
+    A row without a name or title is dropped only when its artist is in
+    ``slugs`` and is therefore fetched again.
 
     Returns:
         Path to the written ``artists.jsonl`` file.
@@ -124,15 +166,28 @@ def export_artists(
     out.mkdir(parents=True, exist_ok=True)
     a_jsonl = out / "artists.jsonl"
     a_done_path = out / "artists.done"
-    _forget_empty(a_jsonl, a_done_path, "name")
-    a_done = _load_done(a_done_path)
-
     r_jsonl = out / "releases.jsonl"
     r_done_path = out / "releases.done"
-    _forget_empty(r_jsonl, r_done_path, "title")
-    r_done = _load_done(r_done_path)
-
     slugs = [str(s).strip("/").split("/")[-1] for s in slugs]
+
+    a_rows = _read_rows(a_jsonl)
+    r_rows = _read_rows(r_jsonl)
+    wanted = set(slugs)
+    reopen = {r["rym_id"] for r in a_rows
+              if not r.get("name") and r["rym_id"] in wanted}
+    untitled: Set[str] = set()
+    if with_discography_releases:
+        for row in r_rows:
+            if not row.get("title") and row.get("artist_id") in wanted:
+                untitled.add(row["rym_id"])
+                reopen.add(row["artist_id"])
+    # The artists open first: a stop here must not leave a lost release closed.
+    a_rows = _drop(a_jsonl, a_done_path, a_rows, reopen)
+    r_rows = _drop(r_jsonl, r_done_path, r_rows, untitled)
+
+    a_done = _resume(a_done_path, a_rows)
+    r_done = _resume(r_done_path, r_rows)
+
     total = len(slugs)
     with open(a_jsonl, "a", encoding="utf-8") as af, \
             open(a_done_path, "a", encoding="utf-8") as adf, \
@@ -147,11 +202,6 @@ def export_artists(
             except Exception as exc:  # noqa: BLE001 - skip & continue
                 sys.stderr.write(f"\n  skip {slug}: {exc}\n")
                 continue
-            af.write(json.dumps(artist.as_dict, ensure_ascii=False) + "\n")
-            af.flush()
-            adf.write(slug + "\n")
-            adf.flush()
-            a_done.add(slug)
             if with_discography_releases:
                 for stub in artist.discography:
                     if stub.rym_id in r_done:
@@ -161,6 +211,11 @@ def export_artists(
                     rdf.write(stub.rym_id + "\n")
                     rdf.flush()
                     r_done.add(stub.rym_id)
+            af.write(json.dumps(artist.as_dict, ensure_ascii=False) + "\n")
+            af.flush()
+            adf.write(slug + "\n")
+            adf.flush()
+            a_done.add(slug)
             sys.stderr.write(f"\r  artists {n}/{total} ({slug})   ")
             sys.stderr.flush()
     sys.stderr.write("\n")

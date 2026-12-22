@@ -3,6 +3,7 @@
 All page text is invented.
 """
 import json
+import os
 
 import pytest
 import requests
@@ -169,3 +170,155 @@ def test_export_delay_argument_holds_for_that_export_only(exports, tmp_path):
     dataset.export_artists(["x"], out_dir=str(tmp_path), delay=8.0)
     assert exports == [9.0, 8.0]
     assert transport._min_delay == 7.0
+
+
+@pytest.mark.parametrize("credit", [
+    "By {x} feat. {y}", "By {x} and {y}", "By X feat. {y}", "By {x} and Y",
+    "By {x} feat. Y",
+])
+def test_loose_credit_is_not_part_of_the_title(server, credit):
+    link = "<a class='artist' href='/artist/{0}'>{1}</a>"
+    credit = credit.format(x=link.format("x", "X"), y=link.format("y", "Y"))
+    server((200, f"<div class='album_title'>Stand By Me {credit}</div>"))
+    assert pyrateyourmusic.get_release("x/record").title == "Stand By Me"
+
+
+def test_a_title_without_a_credit_keeps_its_by(server):
+    server((200, "<div class='album_title'>Stand By Me</div>"))
+    assert pyrateyourmusic.get_release("x/record").title == "Stand By Me"
+
+
+def _artist(slug):
+    stubs = [pyrateyourmusic.ReleaseStub(
+        rym_id=f"{slug}/{n}", title=f"T{n}", artist=slug, url="u", artist_id=slug)
+        for n in (1, 2, 3)]
+    return pyrateyourmusic.Artist(rym_id=slug, name=slug, url="u", discography=stubs)
+
+
+def _state(out):
+    ids = {}
+    for name in ("artists", "releases"):
+        rows = dataset.read_dataset(str(out / f"{name}.jsonl"))
+        ids[name] = sorted(r["rym_id"] for r in rows)
+        ids[name + " done"] = sorted((out / f"{name}.done").read_text().split())
+    return ids
+
+
+WHOLE = {
+    "artists": ["a", "b"],
+    "artists done": ["a", "b"],
+    "releases": ["a/1", "a/2", "a/3", "b/1", "b/2", "b/3"],
+    "releases done": ["a/1", "a/2", "a/3", "b/1", "b/2", "b/3"],
+}
+
+
+def _stopped_export(out, at, share):
+    """Export in a child process that dies at write ``at``, after ``share`` of it.
+    Returns whether the child reached that write."""
+    child = os.fork()
+    if not child:
+        writes = []
+
+        class File:
+            def __init__(self, fh):
+                self.fh = fh
+
+            def write(self, text):
+                writes.append(1)
+                if len(writes) == at:
+                    self.fh.write(text[:int(len(text) * share)])
+                    self.fh.flush()
+                    os._exit(3)
+                self.fh.write(text)
+
+            def __getattr__(self, name):
+                return getattr(self.fh, name)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self.fh.close()
+
+        dataset.open = lambda *args, **kwargs: File(open(*args, **kwargs))
+        try:
+            dataset.export_artists(["a", "b"], out_dir=str(out))
+        finally:
+            os._exit(0)
+    return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 3
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+@pytest.mark.parametrize("share", [0, 0.5, 0.99, 1], ids=["none", "half", "no newline", "all"])
+def test_a_stop_at_any_write_loses_and_doubles_nothing(monkeypatch, tmp_path, share):
+    monkeypatch.setattr(dataset, "get_artist", _artist)
+    at = 1
+    while True:
+        out = tmp_path / str(at)
+        if not _stopped_export(out, at, share):
+            break
+        dataset.export_artists(["a", "b"], out_dir=str(out))
+        assert _state(out) == WHOLE, f"stop at write {at}"
+        at += 1
+    assert at == 17
+
+
+def test_broken_line_in_the_middle_is_named(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset, "get_artist", _artist)
+    (tmp_path / "artists.jsonl").write_text('{"rym_id": "a", "name": "a"}\n{"rym_id\n\n')
+    with pytest.raises(ValueError, match=r"artists\.jsonl: line 2 "):
+        dataset.export_artists(["a"], out_dir=str(tmp_path))
+
+
+def test_untitled_release_reopens_its_artist(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset, "get_artist", _artist)
+    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
+    path = tmp_path / "releases.jsonl"
+    path.write_text(path.read_text().replace('"title": "T2"', '"title": ""', 1))
+    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
+    assert _state(tmp_path) == WHOLE
+    assert all(r["title"] for r in dataset.read_dataset(str(path)))
+
+
+def test_untitled_release_stays_when_its_artist_is_not_asked(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset, "get_artist", _artist)
+    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
+    path = tmp_path / "releases.jsonl"
+    path.write_text(path.read_text().replace('"title": "T2"', '"title": ""', 1))
+    before = path.read_text()
+    dataset.export_artists(["b"], out_dir=str(tmp_path))
+    assert path.read_text() == before
+
+
+def test_chart_replaces_only_the_untitled_rows_that_it_lists(monkeypatch, tmp_path):
+    stubs = _artist("a").discography[:1]
+    monkeypatch.setattr(dataset, "get_chart", lambda path: stubs)
+    rows = [{"rym_id": "a/1", "title": ""}, {"rym_id": "z/9", "title": ""}]
+    (tmp_path / "releases.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (tmp_path / "releases.done").write_text("a/1\nz/9\n")
+    dataset.export_chart(out_dir=str(tmp_path))
+    out = dataset.read_dataset(str(tmp_path / "releases.jsonl"))
+    assert [(r["rym_id"], r["title"]) for r in out] == [("z/9", ""), ("a/1", "T1")]
+
+
+def test_a_stop_between_the_two_drops_loses_nothing(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset, "get_artist", _artist)
+    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
+    path = tmp_path / "releases.jsonl"
+    path.write_text(path.read_text().replace('"title": "T2"', '"title": ""', 1))
+    drop = dataset._drop
+    calls = []
+
+    def stop_at_second(*args):
+        if calls:
+            raise KeyboardInterrupt
+        calls.append(1)
+        return drop(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dataset, "_drop", stop_at_second)
+        with pytest.raises(KeyboardInterrupt):
+            dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
+    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
+    assert _state(tmp_path) == WHOLE
+    assert all(r["title"] for r in dataset.read_dataset(str(path)))

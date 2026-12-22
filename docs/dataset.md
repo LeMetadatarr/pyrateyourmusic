@@ -46,6 +46,10 @@ listing the `rym_id`s and slugs already written. Re-running skips them, so
 an interrupted crawl continues where it stopped. JSONL and the sidecar are
 flushed after every row.
 
+An artist is marked done after its releases are written. A last line that a
+stop cut is removed, and its record is fetched again. A broken line elsewhere
+raises `ValueError` with the file and the line number.
+
 ## `export_jsonl`
 
 For ad-hoc dumps, `export_jsonl(records, path)` writes any iterable of model

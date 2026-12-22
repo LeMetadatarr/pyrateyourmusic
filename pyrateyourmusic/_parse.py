@@ -333,14 +333,23 @@ def parse_release_page(html: str, rym_id: str) -> dict:
             artist = clean(artist_a.get_text(" "))
             artist_id = artist_slug_from_url(_abs(artist_a.get("href", "")))
         # The credit block goes; a title can hold the word "By" itself.
-        for el in title_el.select("[class*=album_artist], input"):
-            el.decompose()
-        bare = title_el.select("a.artist")
-        for el in bare:
+        credit = title_el.select("[class*=album_artist]")
+        for el in credit + title_el.select("input"):
             el.decompose()
         title = clean(title_el.get_text(" "))
-        if bare:
-            title = re.sub(r"\s+By(\s*[&,/])*$", "", title)
+        if not credit:
+            # Loose credit: it starts at the last "By" before the first link.
+            link = title_el.select_one("a.artist")
+            if link:
+                before = []
+                for text in title_el.strings:
+                    if link in text.parents:
+                        break
+                    before.append(text)
+                title = clean(" ".join(before))
+                starts = list(re.finditer(r"(?<=\s)By(?=\s|$)", title))
+                if starts:
+                    title = clean(title[:starts[-1].start()])
     if not title:
         raise PageError(f"no release title on the page of {rym_id!r}")
     if not artist:
