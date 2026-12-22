@@ -38,6 +38,8 @@ version = { attr = "pyrateyourmusic.version.__version__" }
 include = ["pyrateyourmusic*"]
 
 [tool.pytest.ini_options]
+# Live tests are off by default. Run them with: pytest -m live
+addopts = "-m 'not live'"
 markers = [
     "live: tests that hit the live rateyourmusic.com network via FlareSolverr (deselect with -m 'not live')",
 ]
