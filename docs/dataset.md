@@ -41,14 +41,16 @@ deduplicated by `rym_id`.
 
 ## Resumability
 
-Each export keeps a `.done` sidecar (`releases.done`, `artists.done`)
-listing the `rym_id`s and slugs already written. Re-running skips them, so
-an interrupted crawl continues where it stopped. JSONL and the sidecar are
-flushed after every row.
+A rerun skips the releases and artists that have a row, so an interrupted
+crawl continues where it stopped. Each row is on disk (`fsync`) before the
+next one. The `.done` sidecars (`releases.done`, `artists.done`) list the ids
+that have a row, and each run writes them again from the rows: to fetch a
+record again, delete its row.
 
-An artist is marked done after its releases are written. A last line that a
-stop cut is removed, and its record is fetched again. A broken line elsewhere
-raises `ValueError` with the file and the line number.
+A last line that a stop cut is removed, and its record is fetched again. A
+broken line elsewhere raises `ValueError` with the file and the line number. A
+release that has no title after a second fetch keeps its row; its id is in
+`releases.untitled`.
 
 ## `export_jsonl`
 

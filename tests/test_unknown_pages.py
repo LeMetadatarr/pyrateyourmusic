@@ -260,7 +260,7 @@ def test_a_stop_at_any_write_loses_and_doubles_nothing(monkeypatch, tmp_path, sh
         dataset.export_artists(["a", "b"], out_dir=str(out))
         assert _state(out) == WHOLE, f"stop at write {at}"
         at += 1
-    assert at == 17
+    assert at == 19
 
 
 def test_broken_line_in_the_middle_is_named(monkeypatch, tmp_path):
@@ -322,3 +322,91 @@ def test_a_stop_between_the_two_drops_loses_nothing(monkeypatch, tmp_path):
     dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
     assert _state(tmp_path) == WHOLE
     assert all(r["title"] for r in dataset.read_dataset(str(path)))
+
+
+@pytest.mark.parametrize("keep", ["half a row", "no id", "nothing", "zeros"])
+def test_a_lost_last_row_is_fetched_again(monkeypatch, tmp_path, keep):
+    monkeypatch.setattr(dataset, "get_artist", _artist)
+    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
+    for name in ("artists", "releases"):
+        path = tmp_path / f"{name}.jsonl"
+        *head, last = path.read_bytes().splitlines(keepends=True)
+        tail = {"half a row": last[:len(last) // 2], "no id": last[:5],
+                "nothing": b"", "zeros": bytes(20)}[keep]
+        path.write_bytes(b"".join(head) + tail)
+    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
+    assert _state(tmp_path) == WHOLE
+
+
+@pytest.mark.parametrize("name", ["artists", "releases"])
+def test_a_lost_row_of_either_file_is_fetched_again(monkeypatch, tmp_path, name):
+    monkeypatch.setattr(dataset, "get_artist", _artist)
+    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
+    path = tmp_path / f"{name}.jsonl"
+    path.write_bytes(path.read_bytes()[:-30])
+    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
+    assert _state(tmp_path) == WHOLE
+
+
+def test_chart_fetches_a_lost_row_again(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset, "get_chart", lambda path: _artist("a").discography)
+    dataset.export_chart(out_dir=str(tmp_path))
+    path = tmp_path / "releases.jsonl"
+    path.write_bytes(path.read_bytes()[:-30])
+    dataset.export_chart(out_dir=str(tmp_path))
+    assert [r["rym_id"] for r in dataset.read_dataset(str(path))] == ["a/1", "a/2", "a/3"]
+
+
+def test_a_done_file_cut_inside_a_letter_is_repaired(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset, "get_artist", _artist)
+    dataset.export_artists(["a", "björk"], out_dir=str(tmp_path))
+    done = tmp_path / "artists.done"
+    done.write_bytes(done.read_bytes()[:-4])  # inside the two bytes of "ö"
+    dataset.export_artists(["a", "björk"], out_dir=str(tmp_path))
+    assert done.read_text(encoding="utf-8").split() == ["a", "björk"]
+    assert len(dataset.read_dataset(str(tmp_path / "artists.jsonl"))) == 2
+
+
+def test_each_row_is_on_disk_before_its_done_mark(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset, "get_artist", _artist)
+    synced = {}
+    fsync = os.fsync
+
+    def record(fd):
+        name = os.path.basename(os.readlink(f"/proc/self/fd/{fd}"))
+        if name.endswith(".jsonl"):
+            done = tmp_path / name.replace("jsonl", "done")
+            rows = (tmp_path / name).read_text().count("\n")
+            marks = done.read_text().count("\n") if done.exists() else 0
+            synced.setdefault(name, []).append((rows, marks))
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", record)
+    dataset.export_artists(["a"], out_dir=str(tmp_path))
+    assert synced == {"releases.jsonl": [(1, 0), (2, 1), (3, 2)],
+                      "artists.jsonl": [(1, 0)]}
+
+
+@pytest.mark.parametrize("export", ["artists", "chart"])
+def test_a_release_without_a_title_is_fetched_once_more_at_most(
+        monkeypatch, tmp_path, capsys, export):
+    calls = []
+
+    def artist(slug):
+        calls.append(slug)
+        record = _artist(slug)
+        record.discography[1].title = ""
+        return record
+
+    monkeypatch.setattr(dataset, "get_artist", artist)
+    monkeypatch.setattr(dataset, "get_chart", lambda path: artist("a").discography)
+    run = {"artists": lambda: dataset.export_artists(["a"], out_dir=str(tmp_path)),
+           "chart": lambda: dataset.export_chart(out_dir=str(tmp_path))}[export]
+    run()
+    assert "a/2 has no title" in capsys.readouterr().err
+    before = (tmp_path / "releases.jsonl").read_bytes()
+    run()
+    run()
+    assert (tmp_path / "releases.jsonl").read_bytes() == before
+    if export == "artists":
+        assert calls == ["a"]
