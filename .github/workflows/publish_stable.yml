@@ -17,7 +17,7 @@ jobs:
       MATRIX_TOKEN: ${{ secrets.MATRIX_TOKEN }}
     with:
       version_file: 'pyrateyourmusic/version.py'
-      publish_pypi: true
+      publish_pypi: false
       publish_release: true
       sync_dev: true
       notify_matrix: true
