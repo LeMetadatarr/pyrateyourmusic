@@ -8,7 +8,8 @@ Two Hugging Face-publishable configs:
 
 Exports are resumable: ids already recorded in a ``.done`` sidecar are skipped,
 so an interrupted run continues where it stopped. All network access is polite
-(``set_delay``) and per-item failures are logged and skipped, not fatal.
+(``set_delay``) and per-item failures are logged and skipped. An artist export
+raises when every artist that it asked for fails.
 """
 from __future__ import annotations
 
@@ -185,6 +186,10 @@ def export_artists(
 
     Returns:
         Path to the written ``artists.jsonl`` file.
+
+    Raises:
+        RuntimeError: no artist that the run asked for could be read. The cause
+            is the first error.
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -218,6 +223,8 @@ def export_artists(
     r_done = _sync_done(r_done_path, r_rows)
 
     total = len(slugs)
+    first_failure = None
+    read = 0
     with open(a_done_path, "a", encoding="utf-8") as adf, \
             open(r_done_path, "a", encoding="utf-8") as rdf:
         for n, slug in enumerate(slugs, 1):
@@ -228,7 +235,9 @@ def export_artists(
                     artist = get_artist(slug)
             except Exception as exc:  # noqa: BLE001 - skip & continue
                 sys.stderr.write(f"\n  skip {slug}: {exc}\n")
+                first_failure = first_failure or (slug, exc)
                 continue
+            read += 1
             if with_discography_releases:
                 stubs = {stub.rym_id: stub for stub in artist.discography}
                 new = {i: stub for i, stub in stubs.items()
@@ -255,6 +264,9 @@ def export_artists(
             sys.stderr.write(f"\r  artists {n}/{total} ({slug})   ")
             sys.stderr.flush()
     sys.stderr.write("\n")
+    if first_failure and not read:
+        slug, exc = first_failure
+        raise RuntimeError(f"no artist could be read; {slug}: {exc}") from exc
     return a_jsonl
 
 

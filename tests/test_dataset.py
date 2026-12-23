@@ -1,3 +1,5 @@
+import pytest
+
 import pyrateyourmusic.dataset as dataset_mod
 from pyrateyourmusic.charts import _stubs_from_html
 from pyrateyourmusic.dataset import (
@@ -94,3 +96,15 @@ def test_export_artists_skips_failures(monkeypatch, tmp_path):
     export_artists(["radiohead", "broken", "portishead"], out_dir=str(out_dir))
     artists = read_dataset(str(out_dir / "artists.jsonl"))
     assert {a["rym_id"] for a in artists} == {"radiohead", "portishead"}
+
+
+def test_export_artists_raises_when_no_artist_could_be_read(monkeypatch, tmp_path):
+    def _down(slug):
+        raise ConnectionError(f"no network for {slug}")
+
+    monkeypatch.setattr(dataset_mod, "get_artist", _down)
+
+    with pytest.raises(RuntimeError, match="radiohead: no network for radiohead") as error:
+        export_artists(["radiohead", "portishead"], out_dir=str(tmp_path))
+    assert isinstance(error.value.__cause__, ConnectionError)
+    assert read_dataset(str(tmp_path / "artists.jsonl")) == []

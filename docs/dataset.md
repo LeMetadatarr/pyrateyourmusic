@@ -55,6 +55,13 @@ release that has no title after a second fetch keeps its row; its id is in
 A row that is fetched again stays until its new row is on disk in full. A fetch
 that fails or a run that stops leaves the old row.
 
+## Failures
+
+`export_artists` writes "skip" to stderr for an artist that cannot be read, and
+goes on. When every artist that the run asked for fails, it raises
+`RuntimeError`. The message names the first artist and its error, which is also
+the `__cause__`. The rows of an earlier run stay.
+
 ## `export_jsonl`
 
 For ad-hoc dumps, `export_jsonl(records, path)` writes any iterable of model
