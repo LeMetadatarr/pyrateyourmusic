@@ -78,7 +78,8 @@ def test_artist_without_releases_is_read(server):
 @pytest.mark.parametrize("page", UNKNOWN.values(), ids=UNKNOWN.keys())
 def test_export_does_not_mark_an_unknown_page_as_done(server, tmp_path, page):
     server((200, page), (200, HEADER + "<div id='discography'>" + ROW + "</div>"))
-    dataset.export_artists(["invented"], out_dir=str(tmp_path))
+    with pytest.raises(RuntimeError, match="no artist could be read"):
+        dataset.export_artists(["invented"], out_dir=str(tmp_path))
     assert (tmp_path / "artists.done").read_text() == ""
     assert (tmp_path / "artists.jsonl").read_text() == ""
     dataset.export_artists(["invented"], out_dir=str(tmp_path))
@@ -311,7 +312,8 @@ def test_a_blocked_full_run_keeps_the_artist_rows(monkeypatch, tmp_path):
     dataset.export_artists(slugs, out_dir=str(tmp_path), with_discography_releases=False)
     before = (tmp_path / "artists.jsonl").read_text()
     monkeypatch.setattr(dataset, "get_artist", _blocked)
-    dataset.export_artists(slugs, out_dir=str(tmp_path))
+    with pytest.raises(RuntimeError, match="no artist could be read"):
+        dataset.export_artists(slugs, out_dir=str(tmp_path))
     assert (tmp_path / "artists.jsonl").read_text() == before
 
 
