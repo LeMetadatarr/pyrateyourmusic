@@ -20,6 +20,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Set
 
+import requests
+
 from pyrateyourmusic.artist import get_artist
 from pyrateyourmusic import transport
 from pyrateyourmusic.charts import get_chart
@@ -188,8 +190,9 @@ def export_artists(
         Path to the written ``artists.jsonl`` file.
 
     Raises:
-        RuntimeError: no artist that the run asked for could be read. The cause
-            is the first error.
+        RuntimeError: every artist that the run fetched failed, so it wrote
+            nothing. The cause is the first error. An artist that the site does
+            not have (HTTP 404) is skipped and is no failure.
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -223,8 +226,8 @@ def export_artists(
     r_done = _sync_done(r_done_path, r_rows)
 
     total = len(slugs)
-    first_failure = None
-    read = 0
+    failures = []  # (slug, error) of each artist that could not be read
+    read = missing = 0
     with open(a_done_path, "a", encoding="utf-8") as adf, \
             open(r_done_path, "a", encoding="utf-8") as rdf:
         for n, slug in enumerate(slugs, 1):
@@ -235,7 +238,10 @@ def export_artists(
                     artist = get_artist(slug)
             except Exception as exc:  # noqa: BLE001 - skip & continue
                 sys.stderr.write(f"\n  skip {slug}: {exc}\n")
-                first_failure = first_failure or (slug, exc)
+                if isinstance(exc, requests.HTTPError) and exc.response.status_code == 404:
+                    missing += 1
+                else:
+                    failures.append((slug, exc))
                 continue
             read += 1
             if with_discography_releases:
@@ -264,9 +270,10 @@ def export_artists(
             sys.stderr.write(f"\r  artists {n}/{total} ({slug})   ")
             sys.stderr.flush()
     sys.stderr.write("\n")
-    if first_failure and not read:
-        slug, exc = first_failure
-        raise RuntimeError(f"no artist could be read; {slug}: {exc}") from exc
+    if failures and not read and not missing:
+        slug, exc = failures[0]
+        raise RuntimeError(f"no artist could be read ({len(failures)} failed); "
+                           f"{slug}: {exc}") from exc
     return a_jsonl
 
 
