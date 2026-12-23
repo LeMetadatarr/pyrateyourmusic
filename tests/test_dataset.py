@@ -121,13 +121,17 @@ def _no_network(slug):
     raise ConnectionError(f"no network for {slug}")
 
 
-@pytest.mark.parametrize("second", [_not_found, _no_network])
-def test_a_deleted_artist_is_skipped_without_an_error(monkeypatch, tmp_path, second):
-    monkeypatch.setattr(dataset_mod, "get_artist",
-                        lambda slug: (_not_found if slug == "gone" else second)(slug))
-    export_artists(["gone", "other"] if second is _no_network else ["gone"],
-                   out_dir=str(tmp_path))
+def test_deleted_artists_alone_raise_no_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset_mod, "get_artist", _not_found)
+    export_artists(["gone", "also_gone"], out_dir=str(tmp_path))
     assert read_dataset(str(tmp_path / "artists.jsonl")) == []
+
+
+def test_a_deleted_artist_does_not_hide_the_failures(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset_mod, "get_artist",
+                        lambda slug: (_not_found if slug == "gone" else _no_network)(slug))
+    with pytest.raises(RuntimeError, match=r"\(2 failed\); radiohead: "):
+        export_artists(["gone", "radiohead", "portishead"], out_dir=str(tmp_path))
 
 
 def test_the_error_counts_the_artists_that_failed(monkeypatch, tmp_path):
