@@ -1,3 +1,6 @@
+import pytest
+import requests
+
 import pyrateyourmusic.dataset as dataset_mod
 from pyrateyourmusic.charts import _stubs_from_html
 from pyrateyourmusic.dataset import (
@@ -94,3 +97,44 @@ def test_export_artists_skips_failures(monkeypatch, tmp_path):
     export_artists(["radiohead", "broken", "portishead"], out_dir=str(out_dir))
     artists = read_dataset(str(out_dir / "artists.jsonl"))
     assert {a["rym_id"] for a in artists} == {"radiohead", "portishead"}
+
+
+def test_export_artists_raises_when_no_artist_could_be_read(monkeypatch, tmp_path):
+    def _down(slug):
+        raise ConnectionError(f"no network for {slug}")
+
+    monkeypatch.setattr(dataset_mod, "get_artist", _down)
+
+    with pytest.raises(RuntimeError, match="radiohead: no network for radiohead") as error:
+        export_artists(["radiohead", "portishead"], out_dir=str(tmp_path))
+    assert isinstance(error.value.__cause__, ConnectionError)
+    assert read_dataset(str(tmp_path / "artists.jsonl")) == []
+
+
+def _not_found(slug):
+    response = requests.Response()
+    response.status_code = 404
+    raise requests.HTTPError(f"404 for {slug}", response=response)
+
+
+def _no_network(slug):
+    raise ConnectionError(f"no network for {slug}")
+
+
+def test_deleted_artists_alone_raise_no_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset_mod, "get_artist", _not_found)
+    export_artists(["gone", "also_gone"], out_dir=str(tmp_path))
+    assert read_dataset(str(tmp_path / "artists.jsonl")) == []
+
+
+def test_a_deleted_artist_does_not_hide_the_failures(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset_mod, "get_artist",
+                        lambda slug: (_not_found if slug == "gone" else _no_network)(slug))
+    with pytest.raises(RuntimeError, match=r"\(2 failed\); radiohead: "):
+        export_artists(["gone", "radiohead", "portishead"], out_dir=str(tmp_path))
+
+
+def test_the_error_counts_the_artists_that_failed(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset_mod, "get_artist", _no_network)
+    with pytest.raises(RuntimeError, match=r"\(2 failed\); radiohead: "):
+        export_artists(["radiohead", "portishead"], out_dir=str(tmp_path))
