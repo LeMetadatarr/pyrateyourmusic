@@ -15,6 +15,7 @@ The canonical anchor (``rym_id``) is the URL slug: ``<artist>/<title>`` for a
 release (``"radiohead/ok-computer"``) and ``<slug>`` for an artist
 (``"radiohead"``).
 """
+from pyrateyourmusic._parse import PageError
 from pyrateyourmusic.artist import get_artist, get_discography
 from pyrateyourmusic.charts import get_chart, top_albums
 from pyrateyourmusic.ids import artist_to_extra, release_to_extra
@@ -29,6 +30,7 @@ from pyrateyourmusic.transport import (
 from pyrateyourmusic.version import __version__
 
 __all__ = [
+    "PageError",
     "Artist",
     "Release",
     "ReleaseStub",

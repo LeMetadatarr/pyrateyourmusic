@@ -13,8 +13,8 @@ Three page shapes are parsed:
   ``.album_title`` / ``.album_info`` layout with tracklist. These pages are
   heavily rate-limited and may be unreachable; the parser is tolerant.
 
-Every field is optional: missing markup yields an empty/default value rather
-than an exception.
+A page without the elements of its type (a block page, an error page, a changed
+layout) raises :class:`PageError`. Other fields are optional.
 """
 from __future__ import annotations
 
@@ -35,6 +35,10 @@ from pyrateyourmusic._clean import (
 )
 
 BASE_URL = "https://rateyourmusic.com"
+
+
+class PageError(RuntimeError):
+    """The reply is not the expected kind of page."""
 
 
 def _soup(html: str) -> BeautifulSoup:
@@ -72,10 +76,12 @@ def parse_chart(html: str) -> List[dict]:
     items = soup.select(".page_charts_section_charts_item")
     for idx, item in enumerate(items, 1):
         rec = _parse_chart_item(item)
-        if not rec:
+        if not rec or not rec["title"]:
             continue
         rec.setdefault("position", idx)
         out.append(rec)
+    if not out:
+        raise PageError("no chart entry found on the page")
     return out
 
 
@@ -206,10 +212,10 @@ def parse_artist_page(html: str, slug: str) -> dict:
     """
     soup = _soup(html)
 
-    name = ""
-    h1 = soup.select_one("h1.artist_name_hdr") or soup.find("h1")
-    if h1:
-        name = clean(h1.get_text(" "))
+    h1 = soup.select_one("h1.artist_name_hdr")
+    name = clean(h1.get_text(" ")) if h1 else ""
+    if not name:
+        raise PageError(f"no artist name on the page of {slug!r}")
 
     info = {"formed": "", "located": "", "members": [], "aliases": [],
             "genres": [], "related": [], "notes": ""}
@@ -234,6 +240,12 @@ def parse_artist_page(html: str, slug: str) -> dict:
                 info[field] = clean(val.get_text(" "))
 
     disco = _parse_discography(soup, slug)
+    if not disco:
+        # An artist without releases still has the empty discography block.
+        blocks = soup.select("#discography, .section_artist_discography, .disco")
+        if (not blocks or soup.select(".disco_release")
+                or any(b.select("a[href*='/release/']") for b in blocks)):
+            raise PageError(f"no readable discography on the page of {slug!r}")
 
     return {
         "rym_id": slug,
@@ -253,10 +265,7 @@ def parse_artist_page(html: str, slug: str) -> dict:
 def _parse_discography(soup: BeautifulSoup, artist_slug: str) -> List[dict]:
     out: List[dict] = []
     seen = set()
-    artist_name = ""
-    h1 = soup.select_one("h1.artist_name_hdr") or soup.find("h1")
-    if h1:
-        artist_name = clean(h1.get_text(" "))
+    artist_name = clean(soup.select_one("h1.artist_name_hdr").get_text(" "))
 
     for row in soup.select(".disco_release"):
         a = row.select_one("a.album") or row.select_one("a[href*='/release/']")
@@ -323,9 +332,26 @@ def parse_release_page(html: str, rym_id: str) -> dict:
         if artist_a:
             artist = clean(artist_a.get_text(" "))
             artist_id = artist_slug_from_url(_abs(artist_a.get("href", "")))
-        # title text is the leading text node before the "By <artist>" span
-        raw = clean(title_el.get_text(" "))
-        title = clean(re.split(r"\bBy\b", raw)[0]) if raw else ""
+        # The credit block goes; a title can hold the word "By" itself.
+        credit = title_el.select("[class*=album_artist]")
+        for el in credit + title_el.select("input"):
+            el.decompose()
+        title = clean(title_el.get_text(" "))
+        if not credit:
+            # Loose credit: it starts at the last "By" before the first link.
+            link = title_el.select_one("a.artist")
+            if link:
+                before = []
+                for text in title_el.strings:
+                    if link in text.parents:
+                        break
+                    before.append(text)
+                title = clean(" ".join(before))
+                starts = list(re.finditer(r"(?<=\s)By(?=\s|$)", title))
+                if starts:
+                    title = clean(title[:starts[-1].start()])
+    if not title:
+        raise PageError(f"no release title on the page of {rym_id!r}")
     if not artist:
         a = soup.select_one(".album_info a.artist, a.artist")
         if a:
@@ -342,7 +368,7 @@ def parse_release_page(html: str, rym_id: str) -> dict:
 
     return {
         "rym_id": rym_id,
-        "title": title or info.get("title", ""),
+        "title": title,
         "artist": artist,
         "artist_id": artist_id,
         "url": f"{BASE_URL}/release/{info.get('release_type', 'album')}/{rym_id}/",
