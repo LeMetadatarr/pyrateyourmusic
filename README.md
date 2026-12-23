@@ -1,88 +1,93 @@
 # pyrateyourmusic
+<!-- agent-hint
+covers: what the package does, install, one example, links
+source: pyrateyourmusic/__init__.py, pyrateyourmusic/transport.py, pyproject.toml
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: docs/index.md
+-->
 
-`pyrateyourmusic` is a Python HTML scraper for
-[rateyourmusic.com](https://rateyourmusic.com) (RYM / Sonemic). It parses
-releases, artists, and charts into typed dataclasses. RYM is a
-community-maintained music database with crowd ratings, a genre taxonomy,
-mood and style descriptors, and full discographies. The client returns
-`Release`, `ReleaseStub`, and `Artist` objects, and converts them to flat
-`rym_*`-keyed dicts for cross-linking with other sources.
+pyrateyourmusic reads [Rate Your Music](https://rateyourmusic.com), a music database with ratings by its users. It gives charts, artist pages with their releases, and release pages with their tracks.
 
-## Important caveats
+## Install
 
-RYM blocks bots. Live scraping needs a running
-[FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) instance.
-Plain HTTP, `curl_cffi`, and TLS impersonation are all rejected. Even with
-FlareSolverr, release detail pages often return a 503 from datacenter IPs.
-HTML selectors are best-effort. They may need updates when RYM changes its
-markup.
+Python 3.11 or later. The package is not on PyPI.
 
-Set the solver endpoint before use:
+```bash
+git clone https://github.com/LeMetadatarr/pyrateyourmusic
+cd pyrateyourmusic
+uv venv
+source .venv/bin/activate
+uv pip install --prerelease=allow .
+```
+
+## Set the solver
+
+The site is behind Cloudflare. Run a [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) server, and give its address.
 
 ```bash
 export PYRATEYOURMUSIC_FLARESOLVERR_URL=http://localhost:8191
 ```
 
-## Install
-
-```bash
-pip install -e .
-```
+Without this variable the requests go to the site direct, and Cloudflare can block them.
 
 ## Use
 
-```python
-import pyrateyourmusic as p
-p.set_delay(3.0)
+This code sends requests to Rate Your Music.
 
-# Charts, the reliable bulk source (title, artist, year, rating, genres inline)
-for stub in p.top_albums("all-time")[:5]:
-    print(stub, stub.rating, stub.genres)
+```py
+import pyrateyourmusic as rym
 
-# Artist + discography
-artist = p.get_artist("radiohead")
+for stub in rym.top_albums("1990s")[:5]:
+    print(stub.position, stub, stub.rating, stub.genres)
+
+artist = rym.get_artist("radiohead")
 print(artist.genres, artist.release_count)
-
-# Release detail (tracklist and descriptors), may 503 from datacenter IPs
-release = p.get_release("radiohead/ok-computer")
-print(release.tracklist, release.descriptors)
 ```
 
-## Canonical IDs
+## Without the network
 
-The `rym_id` anchor is the URL slug: `<artist>/<title>` for releases
-(`radiohead/ok-computer`), `<slug>` for artists (`radiohead`).
-`release_to_extra` and `artist_to_extra` emit flat `rym_*`-namespaced dicts.
+The converters work on records that you make. This record is made up.
 
-## Reachability
+```python
+from pyrateyourmusic import ReleaseStub, release_to_extra
 
-Chart and artist pages are reliably reachable and carry the core metadata.
-Release **detail** pages are also rate-limited at the origin and often
-return a 503 from datacenter IPs. `get_release` raises `RuntimeError` in
-that case. See [docs/transport.md](docs/transport.md).
-
-## Docs and examples
-
-- Docs: [`docs/`](docs/), covering quickstart, transport, models, charts, ids, and dataset.
-- Runnable examples: [`examples/`](examples/).
-- Dataset export: [docs/dataset.md](docs/dataset.md).
-- Source and licensing: [PROVENANCE.md](PROVENANCE.md).
-
-## Related projects
-
-Other TigreGotico clients for music metadata sources:
-
-- [TigreGotico/pymusicbrainz](https://github.com/TigreGotico/pymusicbrainz), a MusicBrainz client.
-- [TigreGotico/pydiscogs](https://github.com/TigreGotico/pydiscogs), a Discogs client.
-
-## Tests
-
-```bash
-pip install -e '.[test]'
-pytest -m "not live"   # offline fixture tests
-pytest -m live         # live smoke (needs PYRATEYOURMUSIC_FLARESOLVERR_URL)
+stub = ReleaseStub(rym_id="made-up-trio/first", title="First", artist="Made Up Trio",
+                   url="https://rateyourmusic.com/release/album/made-up-trio/first/",
+                   year=1999, rating=3.5, primary_genres=["Post Bop"])
+for key, value in release_to_extra(stub).items():
+    print(key, value)
 ```
 
-## License
+```text
+rym_id made-up-trio/first
+rym_url https://rateyourmusic.com/release/album/made-up-trio/first/
+rym_title First
+rym_artist Made Up Trio
+rym_type album
+rym_year 1999
+rym_rating 3.5
+rym_primary_genres ["Post Bop"]
+```
 
-Apache-2.0. See [LICENSE](LICENSE).
+## Documentation
+
+| Page | Content |
+| :--- | :--- |
+| [Index](docs/index.md) | The reading order |
+| [Quickstart](docs/quickstart.md) | Charts, artists, releases |
+| [Transport](docs/transport.md) | Solver, pause, errors |
+| [Models](docs/models.md) | The record types |
+| [Charts](docs/charts.md) | Chart pages |
+| [Ids](docs/ids.md) | Ids for other systems |
+| [Dataset](docs/dataset.md) | Export to JSON Lines |
+
+[`examples/`](examples/) has numbered scripts. [PROVENANCE.md](PROVENANCE.md) states the source of the data.
+
+## Terms
+
+You are responsible for the terms of Rate Your Music.
+
+## Licence
+
+Apache-2.0.

@@ -1,55 +1,36 @@
 # Quickstart
+<!-- agent-hint
+covers: charts, artists, releases
+source: pyrateyourmusic/charts.py, pyrateyourmusic/artist.py, pyrateyourmusic/release.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: transport.md
+-->
 
-## Install
+All calls on this page send requests to Rate Your Music. Set the [solver](transport.md) first.
 
-```bash
-pip install -e .            # core: requests, beautifulsoup4, unblock_requests
-pip install -e '.[dataset]' # adds `datasets` for Hugging Face export
+```py
+import pyrateyourmusic as rym
+
+rym.set_delay(10.0)                      # seconds between requests, 5 at the start
+
+rym.top_albums()                         # the chart of all time
+rym.get_chart("/charts/top/album/2023/")
+
+artist = rym.get_artist("radiohead")     # a slug, or the address of the page
+print(artist.name, artist.formed, artist.genres)
+rym.get_discography("radiohead")         # only the releases
+
+release = rym.get_release("radiohead/ok-computer")
+for track in release.tracklist:
+    print(track.position, track.title, track.duration)
 ```
 
-## Configure FlareSolverr (required)
+`get_release(rym_id, release_type="album")` takes another type, such as `"ep"`. A `ReleaseStub` has `get()`, which reads its release page.
 
-rateyourmusic.com sits behind a heavy interactive Cloudflare deployment. A
-[FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) proxy is
-required to get clearance. Plain HTTP and TLS impersonation are rejected.
-Point the client at a running instance:
+## A release page that does not come
 
-```bash
-export PYRATEYOURMUSIC_FLARESOLVERR_URL=http://localhost:8191
-```
-
-The transport reads this variable when it builds the session. No other
-configuration is needed.
-
-## First calls
-
-```python
-import pyrateyourmusic as p
-
-p.set_delay(3.0)  # polite: seconds between requests
-
-# Charts, the reliable bulk source (title, artist, year, rating, genres inline)
-for stub in p.top_albums("all-time")[:5]:
-    print(stub, stub.rating, stub.genres)
-
-# Artist profile + discography
-artist = p.get_artist("radiohead")
-print(artist.name, artist.genres, artist.release_count)
-
-# Release detail (tracklist and descriptors), see the caveat below
-release = p.get_release("radiohead/ok-computer")
-print(release.tracklist)
-```
-
-## A note on release detail pages
-
-Release detail pages (`/release/<type>/<artist>/<title>/`) are RYM's most
-heavily rate-limited surface. They often answer a `503` origin block from
-datacenter IPs, and `get_release` raises `RuntimeError` in that case. Charts
-and artist pages carry the same title, artist, year, rating, and genre data
-and stay reachable. Prefer them for bulk work. Reserve detail fetches, which
-add the tracklist and descriptors, for a residential exit. See
-[transport.md](transport.md).
+The site can answer a release page with status 503. `get_release` then asks the Wayback Machine for a saved copy, and reads that. The result has no mark that says it is a saved copy, so it can be old. The warning `Live fetch blocked` goes to the log. When there is no readable copy, the call raises `RuntimeError`.
 
 ---
-[Home](README.md) · [Transport →](transport.md)
+[← Prev](index.md) · [Home](index.md) · [Next →](transport.md)

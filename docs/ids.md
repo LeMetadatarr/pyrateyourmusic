@@ -1,44 +1,22 @@
-# IDs & External ID dicts
+# Ids
+<!-- agent-hint
+covers: rym_id and external ids
+source: pyrateyourmusic/ids.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: models.md
+-->
 
-## The `rym_id` anchor
+The `rym_id` of a release is `<artist>/<title>`, such as `radiohead/ok-computer`. The `rym_id` of an artist is its slug, such as `radiohead`.
 
-Every object carries a canonical, stable `rym_id` taken from its URL slug:
+`release_to_extra(release)` takes a `Release` or a `ReleaseStub`. `artist_to_extra(artist)` takes an `Artist`. Each gives a flat dict of text. A list is a JSON array in that text. An empty value has no key.
 
-- **Release**: `<artist>/<title>`, e.g. `radiohead/ok-computer`.
-- **Artist**: `<slug>`, e.g. `radiohead`.
+| Function | Keys |
+| :--- | :--- |
+| `release_to_extra` | `rym_id`, `rym_url`, `rym_title`, `rym_artist`, `rym_artist_id`, `rym_type`, `rym_year`, `rym_date`, `rym_rating`, `rym_n_ratings`, `rym_n_reviews`, `rym_primary_genres`, `rym_secondary_genres`, `rym_descriptors`, `rym_cover` |
+| `artist_to_extra` | `rym_artist_id`, `rym_artist_url`, `rym_artist_name`, `rym_formed`, `rym_located`, `rym_genres`, `rym_aliases`, `rym_members`, `rym_related` |
 
-These are the cross-link anchors used for joining releases and artists across
-datasets and integrations.
-
-## Converters
-
-`pyrateyourmusic.ids` flattens models into plain dicts. Keys are
-namespaced with `rym_`. List values are JSON-encoded. Scalars are
-stringified. Empty values are omitted.
-
-```python
-from pyrateyourmusic import release_to_extra, artist_to_extra
-release_to_extra(stub)
-# {
-#   "rym_id": "radiohead/ok-computer",
-#   "rym_url": "https://rateyourmusic.com/release/album/radiohead/ok-computer/",
-#   "rym_title": "OK Computer",
-#   "rym_artist": "Radiohead",
-#   "rym_artist_id": "radiohead",
-#   "rym_type": "album",
-#   "rym_year": "1997",
-#   "rym_rating": "4.23",
-#   "rym_n_ratings": "136046",
-#   "rym_primary_genres": "[\"Alternative Rock\", \"Art Rock\"]",
-#   ...
-# }
-artist_to_extra(artist)
-# { "rym_artist_id": "radiohead", "rym_artist_name": "Radiohead",
-#   "rym_genres": "[...]", "rym_members": "[...]", ... }
-```
-
-`release_to_extra` accepts both `Release` and `ReleaseStub`. The full key
-namespace is documented in the `pyrateyourmusic/ids.py` module docstring.
+The [README](../README.md) has an example.
 
 ---
-[← Charts](charts.md) · [Home](README.md) · [Dataset →](dataset.md)
+[← Prev](charts.md) · [Home](index.md) · [Next →](dataset.md)
