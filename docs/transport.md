@@ -1,56 +1,35 @@
 # Transport
+<!-- agent-hint
+covers: solver, pause, errors
+source: pyrateyourmusic/transport.py, pyrateyourmusic/release.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: quickstart.md
+-->
 
-All HTTP goes through `pyrateyourmusic.transport`, which wraps
-`unblock_requests.CloudflareSession` in FlareSolverr mode.
+`pyrateyourmusic/transport.py` sends each request with a `CloudflareSession` of [unblock_requests](https://github.com/TigreGotico/unblock_requests). The session is made at the first request and kept.
 
-## FlareSolverr is required
+## Settings
 
-rateyourmusic.com serves an interactive Cloudflare challenge that rejects plain
-`requests` and TLS-fingerprint impersonation (`curl_cffi`) alike. Only a
-FlareSolverr proxy — which drives a real headless browser — gets clearance.
+| Setting | Effect |
+| :--- | :--- |
+| `PYRATEYOURMUSIC_FLARESOLVERR_URL` | the address of the FlareSolverr server |
+| `PYRATEYOURMUSIC_TRANSPORT` | the mode of the session, which `unblock_requests` reads |
+| `set_delay(seconds)` | the least time between two requests, 5 seconds at the start |
+| `set_solve_timeout(ms)` | the time for one solve, 120000 at the start, 1000 or more |
+| `reset_session()` | makes a new session at the next request |
 
-The endpoint is resolved from the environment by `unblock_requests` using the
-`PYRATEYOURMUSIC` prefix:
+`flaresolverr_url()` returns the value of the first variable, or `None`. With no solver and no mode, the requests go direct. With `PYRATEYOURMUSIC_TRANSPORT=wayback`, each page comes from the Wayback Machine, so it can be old. The session does not take a saved copy on its own. Only `get_release` does.
 
-| Variable | Meaning |
-| --- | --- |
-| `PYRATEYOURMUSIC_FLARESOLVERR_URL` | FlareSolverr base URL (e.g. `http://192.168.1.116:8191`) |
-| `PYRATEYOURMUSIC_FLARESOLVERR_TIMEOUT` | per-solve budget in ms (default 120000 here) |
+## Errors
 
-`flaresolverr_url()` returns the configured endpoint (or `None`), which the live
-test suite uses to skip when unset.
+| Case | Error |
+| :--- | :--- |
+| The reply is not the page that was asked | `PageError`, a `RuntimeError` |
+| Status 503 | an error that is a `requests.HTTPError` and a `RuntimeError` |
+| A 503 error page with another status | `RuntimeError` |
+| Another HTTP error status | `requests.HTTPError` |
+| A release page that is blocked, and no saved copy | `RuntimeError` |
 
-## Throttling
-
-A minimum delay is enforced between requests (default 2.0 s):
-
-```python
-from pyrateyourmusic import set_delay
-set_delay(3.0)
-```
-
-FlareSolverr solves are slow; the per-request timeout defaults to 130 s and the
-solve budget to 120 s. Adjust the solve budget with `set_solve_timeout(ms)`.
-
-## The 503 origin block
-
-Release **detail** pages are rate-limited at the origin independently of
-Cloudflare. From datacenter IPs they commonly return an HTML `503` page even
-after clearance. `get_html` detects this body and raises a `RuntimeError` with
-guidance rather than returning a junk page, so callers can catch it:
-
-```python
-from pyrateyourmusic import get_release
-try:
-    r = get_release("radiohead/ok-computer")
-except RuntimeError:
-    ...  # fall back to chart / artist data
-```
-
-Chart (`/charts/...`) and artist (`/artist/<slug>`) pages are not subject to this
-block and carry the same metadata fields.
-
-## Session lifecycle
-
-The session is built lazily and cached. `reset_session()` discards it (e.g. to
-pick up a changed environment); `set_solve_timeout()` also resets it.
+---
+[← Prev](quickstart.md) · [Home](index.md) · [Next →](models.md)

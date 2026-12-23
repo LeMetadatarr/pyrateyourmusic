@@ -1,55 +1,58 @@
 # Dataset
+<!-- agent-hint
+covers: export to JSON Lines, resume, failures
+source: pyrateyourmusic/dataset.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: models.md
+-->
 
-pyrateyourmusic yields a music release/artist dataset suitable for
-entity-resolution, genre-taxonomy and rating-distribution work — built entirely
-from reachable chart and artist pages.
+`pyrateyourmusic.dataset` writes records to JSON Lines files. The two export calls send requests to Rate Your Music.
 
-## Pipeline
+```py
+from pyrateyourmusic.dataset import export_artists, export_chart
 
-1. **Crawl** charts and/or artists to JSONL (`export_chart`, `export_artists`),
-   resumable and rate-limited.
-2. **Read back** with `read_dataset`; summarise with `dataset_stats`.
-3. **Publish** to the Hub by loading the JSONL into a `datasets.Dataset` and
-   calling `push_to_hub` (the `dataset` optional extra installs `datasets`).
-
-```python
-from pyrateyourmusic.dataset import export_chart, export_artists, read_dataset
-
-export_chart("/charts/top/album/all-time/", out_dir="rym_dataset", delay=3.0)
-export_artists(["radiohead", "portishead"], out_dir="rym_dataset", delay=3.0)
-
-rows = read_dataset("rym_dataset/releases.jsonl")
+export_chart("/charts/top/album/all-time/", out_dir="rym_dataset", delay=10.0)
+export_artists(["radiohead", "portishead"], out_dir="rym_dataset", delay=10.0)
 ```
 
+| Call | Files in `out_dir` |
+| :--- | :--- |
+| `export_chart(chart_path, out_dir="rym_dataset", delay=None)` | `releases.jsonl` |
+| `export_artists(slugs, out_dir="rym_dataset", delay=None, with_discography_releases=True)` | `artists.jsonl`, and `releases.jsonl` for the releases |
+
+A row is the `as_dict` of a record. `releases.artist_id` is the `rym_id` of the artist row. `delay` is the pause for that run. `None` keeps the pause of the session.
+
+## A second run
+
+A run does not write a record again that has a row. Each row is on disk before the next one. The files `releases.done` and `artists.done` list the ids with a row, and each run writes them again from the rows. To read a record again, delete its row.
+
+A last line that a stop cut is removed, and its record is read again. A broken line in another place raises `ValueError` with the file and the line number. A release without a title is read one more time. If it still has no title, its row stays, and `releases.untitled` lists its id.
+
+## Failures
+
+`export_artists` writes `skip` to stderr for an artist that it cannot read, and goes on. An artist that the site does not have, with status 404, is not a failure. When no artist was read and one or more failed, the call raises `RuntimeError`. `export_chart` raises the error of the chart page.
+
+## Files of your own
+
+This example sends nothing. The records are made up.
+
 ```python
-from datasets import Dataset
-ds = Dataset.from_list(read_dataset("rym_dataset/releases.jsonl"))
-# ds.push_to_hub("you/rateyourmusic", config_name="releases", private=True)
+import tempfile
+from pyrateyourmusic import Artist
+from pyrateyourmusic.dataset import dataset_stats, export_jsonl, read_dataset
+
+artists = [Artist(rym_id="made-up", name="Made Up", url="", genres=["Post Bop"])]
+with tempfile.TemporaryDirectory() as folder:
+    path = export_jsonl(artists, folder + "/artists.jsonl")
+    print(read_dataset(str(path))[0]["name"])
+    print(dataset_stats(str(path)))
 ```
 
-## Configs
+```text
+Made Up
+{'rows': 1, 'with_rating': 0, 'with_genres': 1}
+```
 
-| Config | Grain | Columns (selected) |
-| --- | --- | --- |
-| `releases` | one row per release | `rym_id`, `title`, `artist`, `artist_id`, `year`, `rating`, `n_ratings`, `n_reviews`, `primary_genres`, `secondary_genres`, `descriptors`, `release_type` |
-| `artists` | one row per artist | `rym_id`, `name`, `formed`, `located`, `genres`, `members`, `aliases`, `related`, `discography` |
-
-Both join on the artist slug: `releases.artist_id` = `artists.rym_id`.
-`export_artists(..., with_discography_releases=True)` (the default) also folds
-each artist's discography into `releases.jsonl`, deduplicated by `rym_id`.
-
-## Resumability
-
-Each export keeps a `.done` sidecar (`releases.done`, `artists.done`) listing the
-`rym_id`s / slugs already written. Re-running skips them, so an interrupted crawl
-continues where it stopped. JSONL and the sidecar are flushed after every row.
-
-## `export_jsonl`
-
-For ad-hoc dumps, `export_jsonl(records, path)` writes any iterable of model
-objects (or dicts) to a JSONL file, serialising each via its `as_dict`.
-
-## Provenance
-
-See [PROVENANCE.md](../PROVENANCE.md) for source, licensing and polite-scraping
-terms.
+---
+[← Prev](ids.md) · [Home](index.md)

@@ -12,13 +12,15 @@ rate-limited at the origin and frequently answer ``503`` from datacenter IPs;
 artist pages and chart listings are reliably reachable and carry the same
 title / artist / year / rating / genre data inline.
 
-Requests are throttled (default 2.0 s) to stay polite.
+Requests are throttled (default 5.0 s) to stay polite.
 """
 from __future__ import annotations
 
 import os
 import time
 from typing import Any, Optional
+
+import requests
 
 BASE_URL = "https://rateyourmusic.com"
 
@@ -34,14 +36,18 @@ _HEADERS = {
     "Referer": BASE_URL + "/",
 }
 
+class OriginBlocked(requests.HTTPError, RuntimeError):
+    """rateyourmusic.com answered 503."""
+
+
 _session: Optional[Any] = None
 _last_request: float = 0.0
-_min_delay: float = 2.0
+_min_delay: float = 5.0
 _solve_timeout_ms: int = 120000
 
 
 def set_delay(seconds: float) -> None:
-    """Set the minimum delay between HTTP requests (default: 2.0 s)."""
+    """Set the minimum delay between HTTP requests (default: 5.0 s)."""
     global _min_delay
     _min_delay = max(0.0, seconds)
 
@@ -64,7 +70,8 @@ def _make_session() -> Any:
     session = CloudflareSession(
         env_prefix=_ENV_PREFIX,
         flaresolverr_timeout_ms=_solve_timeout_ms,
-        wayback_fallback=True,
+        # An archived page must not pass for the current one.
+        wayback_fallback=False,
     )
     session.headers.update(_HEADERS)
     return session
@@ -104,11 +111,14 @@ def get_html(path: str, params: Optional[dict] = None, timeout: int = 130, **kwa
     Raises:
         requests.HTTPError: on a non-2xx HTTP status.
         RuntimeError: when rateyourmusic.com answers a 503 origin block (common
-            for ``/release/`` detail pages from datacenter IPs).
+            for ``/release/`` detail pages from datacenter IPs). A 503 status
+            raises :class:`OriginBlocked`, which is both.
     """
     _throttle()
     url = path if path.startswith("http") else f"{BASE_URL}{path}"
     resp = get_session().get(url, params=params, timeout=timeout, **kwargs)
+    if resp.status_code == 503:
+        raise OriginBlocked(f"rateyourmusic.com answered 503 for {url}", response=resp)
     resp.raise_for_status()
     text = resp.text
     if "HTTP ERROR 503" in text and "is currently unable to handle this request" in text:
