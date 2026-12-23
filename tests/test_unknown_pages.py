@@ -301,27 +301,66 @@ def test_chart_replaces_only_the_untitled_rows_that_it_lists(monkeypatch, tmp_pa
     assert [(r["rym_id"], r["title"]) for r in out] == [("z/9", ""), ("a/1", "T1")]
 
 
-def test_a_stop_between_the_two_drops_loses_nothing(monkeypatch, tmp_path):
+def _blocked(slug):
+    raise RuntimeError("blocked")
+
+
+def test_a_blocked_full_run_keeps_the_artist_rows(monkeypatch, tmp_path):
     monkeypatch.setattr(dataset, "get_artist", _artist)
-    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
-    path = tmp_path / "releases.jsonl"
-    path.write_text(path.read_text().replace('"title": "T2"', '"title": ""', 1))
-    drop = dataset._drop
-    calls = []
+    slugs = ["a", "b", "c"]
+    dataset.export_artists(slugs, out_dir=str(tmp_path), with_discography_releases=False)
+    before = (tmp_path / "artists.jsonl").read_text()
+    monkeypatch.setattr(dataset, "get_artist", _blocked)
+    dataset.export_artists(slugs, out_dir=str(tmp_path))
+    assert (tmp_path / "artists.jsonl").read_text() == before
 
-    def stop_at_second(*args):
-        if calls:
-            raise KeyboardInterrupt
-        calls.append(1)
-        return drop(*args)
 
-    with monkeypatch.context() as patch:
-        patch.setattr(dataset, "_drop", stop_at_second)
-        with pytest.raises(KeyboardInterrupt):
-            dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
-    dataset.export_artists(["a", "b"], out_dir=str(tmp_path))
-    assert _state(tmp_path) == WHOLE
-    assert all(r["title"] for r in dataset.read_dataset(str(path)))
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, OSError])
+def test_a_stop_while_artists_are_fetched_again_keeps_their_rows(monkeypatch, tmp_path, stop):
+    """An artist row without a name, one release without a title and one release
+    without a row: each is fetched again, and each step of that may stop."""
+    monkeypatch.setattr(dataset, "get_artist", _artist)
+    steps = [(dataset, "_append"), (dataset.os, "replace"), (dataset, "_mark_untitled"),
+             (dataset.os, "fsync")]
+    at = 0
+    while True:
+        at += 1
+        out = tmp_path / str(at)
+        dataset.export_artists(["a", "b"], out_dir=str(out))
+        releases, artists = out / "releases.jsonl", out / "artists.jsonl"
+        lines = releases.read_text().replace('"title": "T2"', '"title": ""', 1).splitlines(True)
+        releases.write_text("".join(lines[:-1]))
+        artists.write_text(artists.read_text().replace('"name": "a"', '"name": ""'))
+        old = _state(out)
+        calls = []
+
+        def stopping(real):
+            def call(*args):
+                calls.append(1)
+                if len(calls) == at:
+                    raise stop
+                return real(*args)
+            return call
+
+        with monkeypatch.context() as patch:
+            for owner, name in steps:
+                patch.setattr(owner, name, stopping(getattr(owner, name)))
+            try:
+                dataset.export_artists(["a", "b"], out_dir=str(out))
+            except stop:
+                pass
+        now = {name: [r["rym_id"] for r in dataset.read_dataset(str(out / f"{name}.jsonl"))]
+               for name in ("artists", "releases")}
+        for name, ids in now.items():
+            assert len(ids) == len(set(ids)), (at, name)
+            assert set(old[name]) <= set(ids), (at, name)
+        dataset.export_artists(["a", "b"], out_dir=str(out))
+        assert _state(out) == WHOLE, at
+        assert all(r["title"] for r in dataset.read_dataset(str(releases))), at
+        assert all(r["name"] for r in dataset.read_dataset(str(artists))), at
+        if len(calls) < at:
+            break
+    assert at > 8
 
 
 @pytest.mark.parametrize("keep", ["half a row", "no id", "nothing", "zeros"])

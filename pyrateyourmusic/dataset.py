@@ -17,7 +17,7 @@ import os
 import sys
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterable, Iterator, List, Optional, Set
+from typing import Dict, Iterable, Iterator, List, Optional, Set
 
 from pyrateyourmusic.artist import get_artist
 from pyrateyourmusic import transport
@@ -67,13 +67,19 @@ def _read_rows(path: Path) -> List[dict]:
     return rows
 
 
-def _drop(jsonl: Path, rows: List[dict], ids: Set[str]) -> List[dict]:
-    """Remove the rows of ``ids``; return the rows that stay."""
-    if not ids:
-        return rows
-    kept = [row for row in rows if row["rym_id"] not in ids]
-    _replace(jsonl, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in kept))
-    return kept
+def _write(jsonl: Path, rows: List[dict], new: Dict[str, dict]) -> None:
+    """Put the rows of ``new``, keyed by ``rym_id``, at the end of the file and
+    of ``rows``. A row that has an old one replaces it in one rename, so the old
+    row stays until the new one is on disk in full.
+    """
+    if {row["rym_id"] for row in rows}.isdisjoint(new):
+        with open(jsonl, "ab") as fh:
+            for row in new.values():
+                _append(fh, (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8"))
+        rows.extend(new.values())
+        return
+    rows[:] = [row for row in rows if row["rym_id"] not in new] + list(new.values())
+    _replace(jsonl, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
 
 def _sync_done(done_path: Path, rows: List[dict]) -> Set[str]:
@@ -140,18 +146,21 @@ def export_chart(
     listed = {stub.rym_id for stub in stubs}
     untitled = {r["rym_id"] for r in rows if not r.get("title")}
     untitled -= _marked_untitled(untitled_path)
-    rows = _drop(jsonl, rows, untitled & listed)
+    jsonl.touch()
     done = _sync_done(done_path, rows)
-    with open(jsonl, "a", encoding="utf-8") as fh, open(done_path, "a", encoding="utf-8") as df:
+    refetch = untitled & listed
+    with open(done_path, "a", encoding="utf-8") as df:
         for n, stub in enumerate(stubs, 1):
-            if stub.rym_id in done:
+            if stub.rym_id in done and stub.rym_id not in refetch:
                 continue
-            _append(fh, json.dumps(stub.as_dict, ensure_ascii=False) + "\n")
+            _write(jsonl, rows, {stub.rym_id: stub.as_dict})
             if not stub.title:
                 _mark_untitled(untitled_path, stub)
-            df.write(stub.rym_id + "\n")
-            df.flush()
-            done.add(stub.rym_id)
+            if stub.rym_id not in done:
+                df.write(stub.rym_id + "\n")
+                df.flush()
+                done.add(stub.rym_id)
+            refetch.discard(stub.rym_id)
             sys.stderr.write(f"\r  releases {n}/{len(stubs)} ({stub.rym_id})   ")
             sys.stderr.flush()
     sys.stderr.write("\n")
@@ -170,8 +179,9 @@ def export_artists(
     Resumable: an artist that has a row is not fetched again, unless a release
     of its discography has no row. ``artists.done`` lists the slugs with a row.
     Each row is on disk before the next one, and the releases of an artist
-    come before its row. A row without a name or title is dropped only when
-    its artist is in ``slugs`` and is therefore fetched again.
+    come before its row. A row without a name or title is replaced only when
+    its artist is in ``slugs`` and is fetched again; a fetch that fails or a
+    run that stops leaves the old rows.
 
     Returns:
         Path to the written ``artists.jsonl`` file.
@@ -190,30 +200,28 @@ def export_artists(
     wanted = set(slugs)
     reopen = {r["rym_id"] for r in a_rows
               if not r.get("name") and r["rym_id"] in wanted}
-    untitled: Set[str] = set()
+    untitled: Dict[str, str] = {}  # release id -> its artist
     if with_discography_releases:
         marked = _marked_untitled(untitled_path)
         released = {r["rym_id"] for r in r_rows}
         for row in r_rows:
             if (not row.get("title") and row["rym_id"] not in marked
                     and row.get("artist_id") in wanted):
-                untitled.add(row["rym_id"])
+                untitled[row["rym_id"]] = row["artist_id"]
                 reopen.add(row["artist_id"])
         reopen |= {a["rym_id"] for a in a_rows if a["rym_id"] in wanted and any(
             stub["rym_id"] not in released for stub in a.get("discography", []))}
-    a_rows = _drop(a_jsonl, a_rows, reopen)
-    r_rows = _drop(r_jsonl, r_rows, untitled)
 
+    a_jsonl.touch()
+    r_jsonl.touch()
     a_done = _sync_done(a_done_path, a_rows)
     r_done = _sync_done(r_done_path, r_rows)
 
     total = len(slugs)
-    with open(a_jsonl, "a", encoding="utf-8") as af, \
-            open(a_done_path, "a", encoding="utf-8") as adf, \
-            open(r_jsonl, "a", encoding="utf-8") as rf, \
+    with open(a_done_path, "a", encoding="utf-8") as adf, \
             open(r_done_path, "a", encoding="utf-8") as rdf:
         for n, slug in enumerate(slugs, 1):
-            if slug in a_done:
+            if slug in a_done and slug not in reopen:
                 continue
             try:
                 with _delay(delay):
@@ -222,19 +230,28 @@ def export_artists(
                 sys.stderr.write(f"\n  skip {slug}: {exc}\n")
                 continue
             if with_discography_releases:
-                for stub in artist.discography:
-                    if stub.rym_id in r_done:
-                        continue
-                    _append(rf, json.dumps(stub.as_dict, ensure_ascii=False) + "\n")
+                stubs = {stub.rym_id: stub for stub in artist.discography}
+                new = {i: stub for i, stub in stubs.items()
+                       if i not in r_done or i in untitled}
+                for i, stub in new.items():
+                    _write(r_jsonl, r_rows, {i: stub.as_dict})
                     if not stub.title:
                         _mark_untitled(untitled_path, stub)
-                    rdf.write(stub.rym_id + "\n")
-                    rdf.flush()
-                    r_done.add(stub.rym_id)
-            _append(af, json.dumps(artist.as_dict, ensure_ascii=False) + "\n")
-            adf.write(slug + "\n")
-            adf.flush()
-            a_done.add(slug)
+                    if i not in r_done:
+                        rdf.write(i + "\n")
+                        rdf.flush()
+                        r_done.add(i)
+                # a release that left the discography keeps its row
+                for i, owner in untitled.items():
+                    if owner == slug and i not in stubs:
+                        with open(untitled_path, "a", encoding="utf-8") as fh:
+                            fh.write(i + "\n")
+            _write(a_jsonl, a_rows, {slug: artist.as_dict})
+            if slug not in a_done:
+                adf.write(slug + "\n")
+                adf.flush()
+                a_done.add(slug)
+            reopen.discard(slug)
             sys.stderr.write(f"\r  artists {n}/{total} ({slug})   ")
             sys.stderr.flush()
     sys.stderr.write("\n")

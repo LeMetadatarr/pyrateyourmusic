@@ -52,6 +52,9 @@ broken line elsewhere raises `ValueError` with the file and the line number. A
 release that has no title after a second fetch keeps its row; its id is in
 `releases.untitled`.
 
+A row that is fetched again stays until its new row is on disk in full. A fetch
+that fails or a run that stops leaves the old row.
+
 ## `export_jsonl`
 
 For ad-hoc dumps, `export_jsonl(records, path)` writes any iterable of model
