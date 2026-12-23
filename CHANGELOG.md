@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.4a1](https://github.com/LeMetadatarr/pyrateyourmusic/tree/0.0.4a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/pyrateyourmusic/compare/0.0.3a1...0.0.4a1)
+
+**Merged pull requests:**
+
+- fix: raise on an unknown page, take the archive on 503, keep titles whole [\#15](https://github.com/LeMetadatarr/pyrateyourmusic/pull/15) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.0.3a1](https://github.com/LeMetadatarr/pyrateyourmusic/tree/0.0.3a1) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/pyrateyourmusic/compare/0.0.2a1...0.0.3a1)
