@@ -59,7 +59,7 @@ that fails or a run that stops leaves the old row.
 
 `export_artists` writes "skip" to stderr for an artist that cannot be read, and
 goes on. An artist that the site does not have (HTTP 404) is also skipped, and it
-is no failure. When every artist that the run fetched failed for another reason,
+is no failure. When no artist was read and at least one failed for another reason,
 the run wrote nothing and raises `RuntimeError`. The message gives the number of
 failures and names the first artist and its error, which is also the
 `__cause__`. The rows of an earlier run stay.

@@ -190,9 +190,9 @@ def export_artists(
         Path to the written ``artists.jsonl`` file.
 
     Raises:
-        RuntimeError: every artist that the run fetched failed, so it wrote
-            nothing. The cause is the first error. An artist that the site does
-            not have (HTTP 404) is skipped and is no failure.
+        RuntimeError: no artist was read, so the run wrote nothing, and at
+            least one failed. The cause is the first error. An artist that the
+            site does not have (HTTP 404) is skipped and is no failure.
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -227,7 +227,7 @@ def export_artists(
 
     total = len(slugs)
     failures = []  # (slug, error) of each artist that could not be read
-    read = missing = 0
+    read = 0
     with open(a_done_path, "a", encoding="utf-8") as adf, \
             open(r_done_path, "a", encoding="utf-8") as rdf:
         for n, slug in enumerate(slugs, 1):
@@ -238,9 +238,8 @@ def export_artists(
                     artist = get_artist(slug)
             except Exception as exc:  # noqa: BLE001 - skip & continue
                 sys.stderr.write(f"\n  skip {slug}: {exc}\n")
-                if isinstance(exc, requests.HTTPError) and exc.response.status_code == 404:
-                    missing += 1
-                else:
+                if not (isinstance(exc, requests.HTTPError)
+                        and exc.response.status_code == 404):
                     failures.append((slug, exc))
                 continue
             read += 1
@@ -270,7 +269,7 @@ def export_artists(
             sys.stderr.write(f"\r  artists {n}/{total} ({slug})   ")
             sys.stderr.flush()
     sys.stderr.write("\n")
-    if failures and not read and not missing:
+    if failures and not read:
         slug, exc = failures[0]
         raise RuntimeError(f"no artist could be read ({len(failures)} failed); "
                            f"{slug}: {exc}") from exc
