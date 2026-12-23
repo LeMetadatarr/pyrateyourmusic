@@ -1,4 +1,5 @@
 import pytest
+import requests
 
 import pyrateyourmusic.dataset as dataset_mod
 from pyrateyourmusic.charts import _stubs_from_html
@@ -108,3 +109,28 @@ def test_export_artists_raises_when_no_artist_could_be_read(monkeypatch, tmp_pat
         export_artists(["radiohead", "portishead"], out_dir=str(tmp_path))
     assert isinstance(error.value.__cause__, ConnectionError)
     assert read_dataset(str(tmp_path / "artists.jsonl")) == []
+
+
+def _not_found(slug):
+    response = requests.Response()
+    response.status_code = 404
+    raise requests.HTTPError(f"404 for {slug}", response=response)
+
+
+def _no_network(slug):
+    raise ConnectionError(f"no network for {slug}")
+
+
+@pytest.mark.parametrize("second", [_not_found, _no_network])
+def test_a_deleted_artist_is_skipped_without_an_error(monkeypatch, tmp_path, second):
+    monkeypatch.setattr(dataset_mod, "get_artist",
+                        lambda slug: (_not_found if slug == "gone" else second)(slug))
+    export_artists(["gone", "other"] if second is _no_network else ["gone"],
+                   out_dir=str(tmp_path))
+    assert read_dataset(str(tmp_path / "artists.jsonl")) == []
+
+
+def test_the_error_counts_the_artists_that_failed(monkeypatch, tmp_path):
+    monkeypatch.setattr(dataset_mod, "get_artist", _no_network)
+    with pytest.raises(RuntimeError, match=r"\(2 failed\); radiohead: "):
+        export_artists(["radiohead", "portishead"], out_dir=str(tmp_path))
