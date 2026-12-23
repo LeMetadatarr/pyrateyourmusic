@@ -10,9 +10,17 @@ Use this skill when a user asks for music recommendations, chart rankings, artis
 
 ## Install
 
+The package is not on PyPI.
+
 ```bash
-pip install pyrateyourmusic   # plus a FlareSolverr solver for live access (heavy Cloudflare)
+git clone https://github.com/LeMetadatarr/pyrateyourmusic
+cd pyrateyourmusic
+uv venv
+source .venv/bin/activate
+uv pip install --prerelease=allow .
 ```
+
+Live access needs a FlareSolverr server.
 
 Set the solver endpoint before use:
 

@@ -30,6 +30,9 @@ see: quickstart.md
 | A 503 error page with another status | `RuntimeError` |
 | Another HTTP error status | `requests.HTTPError` |
 | A release page that is blocked, and no saved copy | `RuntimeError` |
+| A Cloudflare block page | `RuntimeError` |
+
+A request waits 130 seconds at most.
 
 ---
 [← Prev](quickstart.md) · [Home](index.md) · [Next →](models.md)

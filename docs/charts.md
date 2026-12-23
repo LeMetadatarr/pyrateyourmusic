@@ -15,7 +15,7 @@ see: models.md
 | `top_albums("2023")` | `/charts/top/album/2023/` |
 | `top_albums("1990s")` | `/charts/top/album/1990s/` |
 
-The call reads no next page. For another page, give its path.
+The call reads no next page. The site puts the page number at the end of the path, for example `/charts/top/album/all-time/2/`: give that path for another page.
 
 `position` is the place of the entry in the page, from 1. A field is empty when the chart does not show it. An entry without a title is left out. A page with no entry raises `PageError`.
 
