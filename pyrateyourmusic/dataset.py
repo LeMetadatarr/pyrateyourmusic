@@ -192,7 +192,7 @@ def export_artists(
     Raises:
         RuntimeError: no artist was read, so the run wrote nothing, and at
             least one failed. The cause is the first error. An artist that the
-            site does not have (HTTP 404) is skipped and is no failure.
+            site does not have (HTTP 404 from the site) is skipped and is no failure.
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -239,7 +239,8 @@ def export_artists(
             except Exception as exc:  # noqa: BLE001 - skip & continue
                 sys.stderr.write(f"\n  skip {slug}: {exc}\n")
                 if not (isinstance(exc, requests.HTTPError)
-                        and exc.response.status_code == 404):
+                        and exc.response.status_code == 404
+                        and exc.response.url.startswith(transport.BASE_URL)):
                     failures.append((slug, exc))
                 continue
             read += 1
