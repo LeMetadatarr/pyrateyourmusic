@@ -2,10 +2,6 @@
 
 ## Gaps
 
-- [ ] No CI workflows — `.github/workflows/` is intentionally absent. Add the
-  standard `OpenVoiceOS/gh-automations` reusable workflows (build-tests,
-  coverage, license-check, release_workflow, publish_stable), referenced at
-  `@dev`.
 - [ ] Release-detail validation — the `_parse.parse_release_page` selectors
   (`.album_title`, `table.album_info`, `#tracks`) are validated against a
   synthetic fixture only; release detail pages 503 from datacenter IPs. Confirm

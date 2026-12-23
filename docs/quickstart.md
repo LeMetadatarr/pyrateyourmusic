@@ -30,7 +30,7 @@ for track in release.tracklist:
 
 ## A release page that does not come
 
-The site can answer a release page with status 503. `get_release` then asks the Wayback Machine for a saved copy, and reads that. The result has no mark that says it is a saved copy, so it can be old. The warning `Live fetch blocked` goes to the log. When there is no readable copy, the call raises `RuntimeError`.
+The site can answer a release page with status 503. `get_release` then asks the Wayback Machine for a saved copy, and reads that. The result has no mark that says it is a saved copy, so it can be old. It can also lack genres and descriptors. The warning `Live fetch blocked` goes to the log. When there is no readable copy, the call raises `RuntimeError`.
 
 ---
 [← Prev](index.md) · [Home](index.md) · [Next →](transport.md)

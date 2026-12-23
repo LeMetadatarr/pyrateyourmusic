@@ -28,7 +28,7 @@ A release in a chart or in the list of an artist.
 
 ## `Release`
 
-A release page. It has the fields of `ReleaseStub` without `position`, and `tracklist`, a list of `Track`. `track_count` is its length.
+A release page. It has the fields of `ReleaseStub` without `position`, and `tracklist`, a list of `Track`. `track_count` is its length. Its `n_reviews` is always `None`.
 
 `Track` has `position`, `title` and `duration`, all text.
 

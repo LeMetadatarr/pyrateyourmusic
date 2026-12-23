@@ -30,6 +30,9 @@ see: quickstart.md
 | A 503 error page with another status | `RuntimeError` |
 | Another HTTP error status | `requests.HTTPError` |
 | A release page that is blocked, and no saved copy | `RuntimeError` |
+| A Cloudflare block page | `RuntimeError` |
+
+A direct request has a timeout of 130 seconds. A request through the server has the time for one solve and 30 seconds more: 150 seconds at the start.
 
 ---
 [← Prev](quickstart.md) · [Home](index.md) · [Next →](models.md)
