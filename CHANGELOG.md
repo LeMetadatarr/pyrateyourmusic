@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.1a1](https://github.com/LeMetadatarr/pyrateyourmusic/tree/1.0.1a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/pyrateyourmusic/compare/1.0.0a1...1.0.1a1)
+
+**Merged pull requests:**
+
+- fix: count a 404 as a missing artist only from the site [\#21](https://github.com/LeMetadatarr/pyrateyourmusic/pull/21) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.0.0a1](https://github.com/LeMetadatarr/pyrateyourmusic/tree/1.0.0a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/pyrateyourmusic/compare/0.0.4a1...1.0.0a1)
