@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.0a1](https://github.com/LeMetadatarr/pyrateyourmusic/tree/1.0.0a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/pyrateyourmusic/compare/0.0.4a1...1.0.0a1)
+
+**Breaking changes:**
+
+- fix!: raise when an artist export can read no artist [\#19](https://github.com/LeMetadatarr/pyrateyourmusic/pull/19) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.0.4a1](https://github.com/LeMetadatarr/pyrateyourmusic/tree/0.0.4a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/pyrateyourmusic/compare/0.0.3a1...0.0.4a1)
