@@ -113,7 +113,7 @@ def test_export_artists_raises_when_no_artist_could_be_read(monkeypatch, tmp_pat
 
 def _not_found(slug):
     response = requests.Response()
-    response.status_code = 404
+    response.status_code, response.url = 404, f"https://rateyourmusic.com/artist/{slug}"
     raise requests.HTTPError(f"404 for {slug}", response=response)
 
 
@@ -138,3 +138,14 @@ def test_the_error_counts_the_artists_that_failed(monkeypatch, tmp_path):
     monkeypatch.setattr(dataset_mod, "get_artist", _no_network)
     with pytest.raises(RuntimeError, match=r"\(2 failed\); radiohead: "):
         export_artists(["radiohead", "portishead"], out_dir=str(tmp_path))
+
+
+def test_a_404_of_another_server_is_a_failure(monkeypatch, tmp_path):
+    def solver_not_found(slug):
+        response = requests.Response()
+        response.status_code, response.url = 404, "http://127.0.0.1:8191/v2"
+        raise requests.HTTPError("404", response=response)
+
+    monkeypatch.setattr(dataset_mod, "get_artist", solver_not_found)
+    with pytest.raises(RuntimeError, match=r"\(1 failed\); radiohead: "):
+        export_artists(["radiohead"], out_dir=str(tmp_path))
